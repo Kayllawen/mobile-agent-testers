@@ -8,8 +8,13 @@ account.
 - The workflow runs in your own GitHub repository, on GitHub Actions, and calls
   the Claude API with your own credentials, under GitHub's and Anthropic's
   terms.
-- Test results (reports, screenshots, logs, app builds) are encrypted with your
-  public key before upload. Only you hold the private key.
+- Test results (reports, screenshots, logs) are encrypted with
+  `results_public.pem` before upload. Only you hold its private key, on your
+  machine; the workflow never receives it.
+- App builds are encrypted before upload with a separate public key,
+  `app_artifact_public.pem`. Its matching private key is stored as the
+  `APP_ARTIFACT_PRIVATE_KEY` GitHub Actions secret so the test jobs can install
+  the app. It is never the key that decrypts your test results.
 - Analytics hosts listed in `block_hosts` are blocked inside the test phones.
 - On your machine, `collect.sh` calls no model by default. Only with
   `SUMMARY_GROUPING=1` does it send the report titles, screens and severities

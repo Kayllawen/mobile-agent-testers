@@ -12,12 +12,12 @@ case "$*" in
   "auth status") exit 0 ;;
   "repo view --json nameWithOwner -q .nameWithOwner") echo "someone/testers" ;;
   "repo view --json visibility -q .visibility") echo "$FAKE_VISIBILITY" ;;
-  "secret list --json name -q .[].name") echo "ARTIFACT_PASSPHRASE" ;;
+  "secret list --json name -q .[].name") : ;;
   "secret set "*) cat > "$FAKE_SECRETS/$3" ;;
   *) echo "unexpected gh call: $*" >&2; exit 1 ;;
 esac
 """
-FAKE_GIT = "#!/usr/bin/env bash\nexit 0\n"   # public key already committed
+FAKE_GIT = "#!/usr/bin/env bash\necho \"$*\" >> \"$FAKE_SECRETS/git-args\"\nexit 0\n"   # public keys already committed
 # Anthropic answers 401 to a key containing "bad", 200 otherwise; logs its arguments
 FAKE_CURL = """#!/usr/bin/env bash
 echo "$*" >> "$FAKE_SECRETS/curl-args"
@@ -73,6 +73,31 @@ class Setup(unittest.TestCase):
         self.assertIn("does not start with sk-ant-oat", proc.stdout)
         self.assertIn("someone/testers is private", proc.stdout)
         self.assertEqual((secrets / "CLAUDE_CODE_OAUTH_TOKEN").read_text(), "something-else")
+
+    def test_app_artifact_key_is_separate_and_only_public_keys_are_committed(self):
+        proc, secrets = self.run_setup("1\nsk-ant-oat01-abc\n")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        app_private = secrets / "APP_ARTIFACT_PRIVATE_KEY"
+        self.assertTrue(app_private.is_file())
+        app_public = (secrets.parent / "app_artifact_public.pem").read_bytes()
+        derived = subprocess.run(["openssl", "pkey", "-in", str(app_private), "-pubout"],
+                                 check=True, capture_output=True).stdout
+        self.assertEqual(app_public, derived)
+        self.assertNotEqual(app_public, (secrets.parent / "results_public.pem").read_bytes())
+        self.assertFalse((secrets / "ARTIFACT_PASSPHRASE").exists())
+        self.assertFalse((secrets / "RESULTS_PRIVATE_KEY").exists())
+        self.assertIn("add -- results_public.pem app_artifact_public.pem",
+                      (secrets / "git-args").read_text())
+
+    def test_repeated_setup_keeps_the_app_artifact_key_in_sync(self):
+        first, first_secrets = self.run_setup("1\nsk-ant-oat01-abc\n")
+        second, second_secrets = self.run_setup("1\nsk-ant-oat01-abc\n")
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assertEqual(second.returncode, 0, second.stderr)
+        self.assertEqual((first_secrets / "APP_ARTIFACT_PRIVATE_KEY").read_bytes(),
+                         (second_secrets / "APP_ARTIFACT_PRIVATE_KEY").read_bytes())
+        self.assertEqual((first_secrets.parent / "app_artifact_public.pem").read_bytes(),
+                         (second_secrets.parent / "app_artifact_public.pem").read_bytes())
 
 
 if __name__ == "__main__":

@@ -2,6 +2,17 @@
 
 English · [简体中文](../i18n/zh-CN/docs/configuration.md) · [日本語](../i18n/ja/docs/configuration.md) · [Español](../i18n/es/docs/configuration.md) · [Português](../i18n/pt-BR/docs/configuration.md) · [Tiếng Việt](../i18n/vi/docs/configuration.md) · [Türkçe](../i18n/tr/docs/configuration.md) · [Deutsch](../i18n/de/docs/configuration.md) · [हिन्दी](../i18n/hi/docs/configuration.md) · [한국어](../i18n/ko/docs/configuration.md) · [العربية](../i18n/ar/docs/configuration.md)
 
+Run `./setup.sh` (`.\setup.ps1` on Windows) in your testers repo before the
+first run. Run it again after upgrading an older testers repo to create the
+separate app-artifact key. It keeps the test-results private key on your machine,
+commits only `results_public.pem` and `app_artifact_public.pem`, and stores the
+app-artifact private key as the `APP_ARTIFACT_PRIVATE_KEY` GitHub Actions secret.
+The build jobs use only the public app-artifact key; the test jobs use the secret
+to decrypt the built app.
+App artifacts from runs before this change use the old passphrase format; the
+updated `keep-apk.yml` only reads the new format. Keep an older APK before
+upgrading if you still need it for replay.
+
 ```bash
 gh workflow run agent-testers.yml -f source_repo=you/app -f app_id=com.you.app \
   -f android_personas=anna,malik -f ios_personas=clara,jonas

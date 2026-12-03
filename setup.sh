@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# One-time setup of a testers repo (run it from the repo you created from this template):
-#  1. creates the key pair that encrypts results (private half stays on this machine)
-#  2. sets the ARTIFACT_PASSPHRASE secret
+# Set up or upgrade a testers repo (run it from the repo you created from this template):
+#  1. creates the results key pair (private half stays on this machine)
+#  2. creates a separate app-artifact key pair and stores its private half as a secret
 #  3. asks for your Claude token (subscription) or API key and stores it as a secret
-#  4. commits and pushes the public key
+#  4. commits and pushes only the two public keys
 set -euo pipefail
 command -v gh >/dev/null || { echo "Install the GitHub CLI first: https://cli.github.com"; exit 1; }
 command -v openssl >/dev/null || { echo "openssl is required"; exit 1; }
@@ -23,11 +23,18 @@ if [ ! -f "$PRIV" ]; then
 fi
 openssl pkey -in "$PRIV" -pubout -out results_public.pem
 
-SECRETS=$(gh secret list --json name -q '.[].name' 2>/dev/null || true)
-if ! grep -qx ARTIFACT_PASSPHRASE <<<"$SECRETS"; then
-  openssl rand -hex 32 | gh secret set ARTIFACT_PASSPHRASE
-  echo "Secret ARTIFACT_PASSPHRASE set"
+APP_PRIV="$KEYDIR/${REPO//\//_}_app_artifact.pem"
+if [ ! -f "$APP_PRIV" ]; then
+  openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:4096 -out "$APP_PRIV" 2>/dev/null
+  chmod 600 "$APP_PRIV"
+  echo "App artifact private key created: $APP_PRIV (keep it safe, never commit it)"
 fi
+openssl pkey -in "$APP_PRIV" -pubout -out app_artifact_public.pem
+# Keep the secret in sync with the public key, including when setup runs again.
+gh secret set APP_ARTIFACT_PRIVATE_KEY < "$APP_PRIV"
+echo "Secret APP_ARTIFACT_PRIVATE_KEY set"
+
+SECRETS=$(gh secret list --json name -q '.[].name' 2>/dev/null || true)
 if ! grep -qxE 'CLAUDE_CODE_OAUTH_TOKEN|ANTHROPIC_API_KEY' <<<"$SECRETS"; then
   echo
   echo "Claude access. Either:"
@@ -60,9 +67,11 @@ if ! grep -qxE 'CLAUDE_CODE_OAUTH_TOKEN|ANTHROPIC_API_KEY' <<<"$SECRETS"; then
   echo "Secret $NAME set"
 fi
 
-if ! git diff --quiet -- results_public.pem 2>/dev/null || ! git ls-files --error-unmatch results_public.pem >/dev/null 2>&1; then
-  git add results_public.pem && git commit -qm "Add results public key" && git push -q
-  echo "Public key committed and pushed"
+git add -- results_public.pem app_artifact_public.pem
+if ! git diff --cached --quiet -- results_public.pem app_artifact_public.pem; then
+  git commit -qm "Add encryption public keys" -- results_public.pem app_artifact_public.pem
+  git push -q
+  echo "Encryption public keys committed and pushed"
 fi
 cat <<MSG
 

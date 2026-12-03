@@ -1,9 +1,9 @@
-# Windows version of setup.sh (PowerShell 5.1 or 7). Run it from the repo folder:
+# Windows version of setup.sh (PowerShell 5.1 or 7). Run it to set up or upgrade the repo:
 #   powershell -ExecutionPolicy Bypass -File .\setup.ps1
-# 1. creates the key pair that encrypts results (private half stays on this PC)
-# 2. sets the ARTIFACT_PASSPHRASE secret
+# 1. creates the results key pair (private half stays on this PC)
+# 2. creates a separate app-artifact key pair and stores its private half as a secret
 # 3. asks for your Claude token (subscription) or API key and stores it as a secret
-# 4. commits and pushes the public key
+# 4. commits and pushes only the two public keys
 $ErrorActionPreference = "Continue"
 if (-not (Get-Command gh -ErrorAction SilentlyContinue)) { Write-Host "Install the GitHub CLI: winget install --id GitHub.cli"; exit 1 }
 if (-not (Get-Command git -ErrorAction SilentlyContinue)) { Write-Host "Install Git: winget install --id Git.Git"; exit 1 }
@@ -31,12 +31,20 @@ if (-not (Test-Path $priv)) {
 }
 & $openssl pkey -in $priv -pubout -out results_public.pem
 
-$secrets = (gh secret list --json name -q ".[].name") -split "`n"
-if ($secrets -notcontains "ARTIFACT_PASSPHRASE") {
-  $bytes = New-Object byte[] 32; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
-  gh secret set ARTIFACT_PASSPHRASE --body (($bytes | ForEach-Object { $_.ToString("x2") }) -join "")
-  Write-Host "Secret ARTIFACT_PASSPHRASE set"
+$appPriv = Join-Path $keyDir (($repo -replace "/", "_") + "_app_artifact.pem")
+if (-not (Test-Path $appPriv)) {
+  & $openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:4096 -out $appPriv
+  if ($LASTEXITCODE -ne 0) { Write-Error "Could not create the app artifact private key"; exit 1 }
+  Write-Host "App artifact private key created: $appPriv (keep it safe, never commit it)"
 }
+& $openssl pkey -in $appPriv -pubout -out app_artifact_public.pem
+if ($LASTEXITCODE -ne 0) { Write-Error "Could not create the app artifact public key"; exit 1 }
+# Keep the secret in sync with the public key, including when setup runs again.
+Get-Content -Raw -Encoding Ascii $appPriv | gh secret set APP_ARTIFACT_PRIVATE_KEY
+if ($LASTEXITCODE -ne 0) { Write-Error "Could not set APP_ARTIFACT_PRIVATE_KEY"; exit 1 }
+Write-Host "Secret APP_ARTIFACT_PRIVATE_KEY set"
+
+$secrets = (gh secret list --json name -q ".[].name") -split "`n"
 if (($secrets -notcontains "CLAUDE_CODE_OAUTH_TOKEN") -and ($secrets -notcontains "ANTHROPIC_API_KEY")) {
   Write-Host ""
   Write-Host "Claude access. Either:"
@@ -56,9 +64,13 @@ if (($secrets -notcontains "CLAUDE_CODE_OAUTH_TOKEN") -and ($secrets -notcontain
   Write-Host "Secret $name set"
 }
 
-git add results_public.pem
-git diff --cached --quiet
-if ($LASTEXITCODE -ne 0) { git commit -qm "Add results public key"; git push -q; Write-Host "Public key committed and pushed" }
+git add -- results_public.pem app_artifact_public.pem
+git diff --cached --quiet -- results_public.pem app_artifact_public.pem
+if ($LASTEXITCODE -ne 0) {
+  git commit -qm "Add encryption public keys" -- results_public.pem app_artifact_public.pem
+  git push -q
+  Write-Host "Encryption public keys committed and pushed"
+}
 Write-Host ""
 Write-Host "Done. Run the demo (2 Android + 2 iOS testers on the demo app, about 20 min):"
 Write-Host "  gh workflow run agent-testers.yml"

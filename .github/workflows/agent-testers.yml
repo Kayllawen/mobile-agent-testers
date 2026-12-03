@@ -106,6 +106,7 @@ jobs:
       - name: Check setup
         run: |
           test -s results_public.pem || { echo "::error::results_public.pem is missing: run ./setup.sh first"; exit 1; }
+          test -s app_artifact_public.pem || { echo "::error::app_artifact_public.pem is missing: run ./setup.sh first"; exit 1; }
           # The template ships its own public key, so a run before ./setup.sh would encrypt the
           # results to a key the user does not hold the private half of, while PRIVACY.md promises
           # the opposite. Fail closed on the shipped key instead of only checking non-emptiness.
@@ -135,6 +136,7 @@ jobs:
       apk_sha256: ${{ steps.built.outputs.apk_sha256 }}
     steps:
       - uses: actions/checkout@v4
+        with: { persist-credentials: false }
       - uses: actions/checkout@v4
         id: app_source
         if: inputs.source_repo != ''
@@ -175,14 +177,15 @@ jobs:
           SHA=$(sha256sum app.apk | cut -d' ' -f1)
           echo "apk_sha256=$SHA" >> "$GITHUB_OUTPUT"
           echo "Android app: $SOURCE ${REF:-default branch} at $COMMIT, APK SHA-256 $SHA" | tee -a "$GITHUB_STEP_SUMMARY"
+      # The app's build code ran in this job. Only the public key belongs here;
+      # the private half is given to the separate tester jobs below.
       - name: Encrypt APK
-        env: { ARTIFACT_PASSPHRASE: "${{ secrets.ARTIFACT_PASSPHRASE }}" }
-        run: mkdir -p out && openssl enc -aes-256-cbc -pbkdf2 -salt -in app.apk -out out/app.apk.enc -pass env:ARTIFACT_PASSPHRASE
+        run: bash scripts/app_artifact.sh encrypt app.apk out/app.apk
       - uses: actions/upload-artifact@v4
         with: { name: app-android, path: out/, retention-days: 3 }
       - name: Restore the workflow's own scripts
         if: always()
-        run: git checkout -- scripts results_public.pem
+        run: git restore --source="$GITHUB_SHA" --staged --worktree -- scripts results_public.pem
       - name: Encrypt build log
         if: always()
         run: bash scripts/encrypt_results.sh build-log-android
@@ -197,6 +200,7 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
+        with: { persist-credentials: false }
       - uses: actions/checkout@v4
         if: inputs.source_repo != ''
         with:
@@ -229,13 +233,12 @@ jobs:
           FRAMEWORK: ${{ inputs.framework }}   # through env, like the others: ${{ }} in run: is shell
         run: bash scripts/build/ios.sh "$APP_DIR" "$FRAMEWORK"
       - name: Encrypt .app
-        env: { ARTIFACT_PASSPHRASE: "${{ secrets.ARTIFACT_PASSPHRASE }}" }
-        run: mkdir -p out && openssl enc -aes-256-cbc -pbkdf2 -salt -in app-ios.tgz -out out/app-ios.tgz.enc -pass env:ARTIFACT_PASSPHRASE
+        run: bash scripts/app_artifact.sh encrypt app-ios.tgz out/app-ios.tgz
       - uses: actions/upload-artifact@v4
         with: { name: app-ios, path: out/, retention-days: 3 }
       - name: Restore the workflow's own scripts
         if: always()
-        run: git checkout -- scripts results_public.pem
+        run: git restore --source="$GITHUB_SHA" --staged --worktree -- scripts results_public.pem
       - name: Encrypt build log
         if: always()
         run: bash scripts/encrypt_results.sh build-log-ios
@@ -258,8 +261,8 @@ jobs:
       - uses: actions/download-artifact@v4
         with: { name: app-android }
       - name: Decrypt APK
-        env: { ARTIFACT_PASSPHRASE: "${{ secrets.ARTIFACT_PASSPHRASE }}" }
-        run: openssl enc -d -aes-256-cbc -pbkdf2 -in app.apk.enc -out app.apk -pass env:ARTIFACT_PASSPHRASE
+        env: { APP_ARTIFACT_PRIVATE_KEY: "${{ secrets.APP_ARTIFACT_PRIVATE_KEY }}" }
+        run: bash scripts/app_artifact.sh decrypt app.apk app.apk
       - run: pip install -q pillow && npm install -g --silent @anthropic-ai/claude-code
 
       # The emulator resolves DNS through the host (-dns-server 127.0.0.1):
@@ -395,10 +398,10 @@ jobs:
       - uses: actions/download-artifact@v4
         with: { name: app-ios }
       - name: Decrypt .app
-        env: { ARTIFACT_PASSPHRASE: "${{ secrets.ARTIFACT_PASSPHRASE }}" }
+        env: { APP_ARTIFACT_PRIVATE_KEY: "${{ secrets.APP_ARTIFACT_PRIVATE_KEY }}" }
         run: |
-          openssl enc -d -aes-256-cbc -pbkdf2 -in app-ios.tgz.enc -out app-ios.tgz -pass env:ARTIFACT_PASSPHRASE
-          mkdir -p app && tar xzf app-ios.tgz -C app
+          bash scripts/app_artifact.sh decrypt app-ios.tgz app-ios.tgz
+          python3 scripts/extract_ios_app.py app-ios.tgz app
       - name: Latest Xcode
         run: sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)"
       - name: Tools (AXe, Pillow, Claude Code)

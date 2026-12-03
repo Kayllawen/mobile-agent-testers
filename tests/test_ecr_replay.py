@@ -31,7 +31,7 @@ BUG = ("bug   anna-20261125T120000 (maestro, 65996 ms)\n"
 class Parts(unittest.TestCase):
     def test_tools_get_no_secret_and_the_typed_texts(self):
         env = {"PATH": "/usr/bin", "ANDROID_HOME": "/sdk", "CLAUDE_CODE_OAUTH_TOKEN": "t", "ANTHROPIC_API_KEY": "k",
-               "LLM_API_KEY": "k", "LLM_BASE_URL": "https://example.com", "ARTIFACT_PASSPHRASE": "p", "GH_TOKEN": "g"}
+               "LLM_API_KEY": "k", "LLM_BASE_URL": "https://example.com", "APP_ARTIFACT_PRIVATE_KEY": "p", "GH_TOKEN": "g"}
         tools = replayer.tool_env(env, {"TEXT_1": TYPED}, Path("/tmp/debug"))
         self.assertEqual({"PATH", "ANDROID_HOME", "ECR_PARAM_TEXT_1", "ECR_MAESTRO_DEBUG", "MAESTRO_CLI_NO_ANALYTICS"}, set(tools))
         self.assertEqual(TYPED, tools["ECR_PARAM_TEXT_1"])
