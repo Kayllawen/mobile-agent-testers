@@ -8,10 +8,9 @@ set -euo pipefail
 command -v gh >/dev/null || { echo "Install the GitHub CLI first: https://cli.github.com"; exit 1; }
 command -v openssl >/dev/null || { echo "openssl is required"; exit 1; }
 gh auth status >/dev/null 2>&1 || { echo "Run: gh auth login"; exit 1; }
-ORIGIN_URL=$(git remote get-url origin) || { echo "This repo needs an origin remote" >&2; exit 1; }
-REPO=$(gh repo view "$ORIGIN_URL" --json nameWithOwner -q .nameWithOwner) || { echo "Cannot find origin repo: $ORIGIN_URL" >&2; exit 1; }
+REPO=$(gh repo view --json nameWithOwner -q .nameWithOwner)
 echo "Setting up agent testers for $REPO"
-if [ "$(gh repo view "$REPO" --json visibility -q .visibility 2>/dev/null)" = PRIVATE ]; then
+if [ "$(gh repo view --json visibility -q .visibility 2>/dev/null)" = PRIVATE ]; then
   echo "Note: $REPO is private. GitHub's runners are only free for public repos: here each macOS minute counts ten times against your Actions minutes."
 fi
 
@@ -32,10 +31,10 @@ if [ ! -f "$APP_PRIV" ]; then
 fi
 openssl pkey -in "$APP_PRIV" -pubout -out app_artifact_public.pem
 # Keep the secret in sync with the public key, including when setup runs again.
-gh secret set APP_ARTIFACT_PRIVATE_KEY -R "$REPO" < "$APP_PRIV"
+gh secret set APP_ARTIFACT_PRIVATE_KEY < "$APP_PRIV"
 echo "Secret APP_ARTIFACT_PRIVATE_KEY set"
 
-SECRETS=$(gh secret list -R "$REPO" --json name -q '.[].name' 2>/dev/null || true)
+SECRETS=$(gh secret list --json name -q '.[].name' 2>/dev/null || true)
 if ! grep -qxE 'CLAUDE_CODE_OAUTH_TOKEN|ANTHROPIC_API_KEY' <<<"$SECRETS"; then
   echo
   echo "Claude access. Either:"
@@ -63,7 +62,7 @@ if ! grep -qxE 'CLAUDE_CODE_OAUTH_TOKEN|ANTHROPIC_API_KEY' <<<"$SECRETS"; then
     fi
     break
   done
-  printf '%s' "$VALUE" | gh secret set "$NAME" -R "$REPO"
+  printf '%s' "$VALUE" | gh secret set "$NAME"
   unset VALUE
   echo "Secret $NAME set"
 fi
@@ -71,15 +70,15 @@ fi
 git add -- results_public.pem app_artifact_public.pem
 if ! git diff --cached --quiet -- results_public.pem app_artifact_public.pem; then
   git commit -qm "Add encryption public keys" -- results_public.pem app_artifact_public.pem
-  git push -q "$ORIGIN_URL" HEAD
+  git push -q
   echo "Encryption public keys committed and pushed"
 fi
 cat <<MSG
 
 Done. Run the demo (2 Android + 2 iOS testers on the demo app, about 20 min):
-  gh workflow run agent-testers.yml -R "$REPO"
+  gh workflow run agent-testers.yml
 Follow it:
-  gh run watch -R "$REPO"
+  gh run watch
 Then download and decrypt the reports:
-  bash scripts/collect.sh \$(gh run list -R "$REPO" --workflow agent-testers.yml -L 1 --json databaseId -q '.[0].databaseId')
+  bash scripts/collect.sh \$(gh run list --workflow agent-testers.yml -L 1 --json databaseId -q '.[0].databaseId')
 MSG
