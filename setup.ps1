@@ -17,9 +17,12 @@ if (-not $openssl) {
 }
 if (-not $openssl) { Write-Host "openssl not found: install Git for Windows (winget install --id Git.Git)"; exit 1 }
 
-$repo = gh repo view --json nameWithOwner -q .nameWithOwner
+$originUrl = git remote get-url origin
+if ($LASTEXITCODE -ne 0 -or -not $originUrl) { Write-Error "This repo needs an origin remote"; exit 1 }
+$repo = gh repo view $originUrl --json nameWithOwner -q .nameWithOwner
+if ($LASTEXITCODE -ne 0 -or -not $repo) { Write-Error "Cannot find origin repo: $originUrl"; exit 1 }
 Write-Host "Setting up agent testers for $repo"
-if ((gh repo view --json visibility -q .visibility) -eq "PRIVATE") {
+if ((gh repo view $repo --json visibility -q .visibility) -eq "PRIVATE") {
   Write-Host "Note: $repo is private. GitHub's runners are only free for public repos: here each macOS minute counts ten times against your Actions minutes."
 }
 $keyDir = Join-Path $HOME ".mobile-agent-testers"
@@ -40,11 +43,11 @@ if (-not (Test-Path $appPriv)) {
 & $openssl pkey -in $appPriv -pubout -out app_artifact_public.pem
 if ($LASTEXITCODE -ne 0) { Write-Error "Could not create the app artifact public key"; exit 1 }
 # Keep the secret in sync with the public key, including when setup runs again.
-Get-Content -Raw -Encoding Ascii $appPriv | gh secret set APP_ARTIFACT_PRIVATE_KEY
+Get-Content -Raw -Encoding Ascii $appPriv | gh secret set APP_ARTIFACT_PRIVATE_KEY -R $repo
 if ($LASTEXITCODE -ne 0) { Write-Error "Could not set APP_ARTIFACT_PRIVATE_KEY"; exit 1 }
 Write-Host "Secret APP_ARTIFACT_PRIVATE_KEY set"
 
-$secrets = (gh secret list --json name -q ".[].name") -split "`n"
+$secrets = (gh secret list -R $repo --json name -q ".[].name") -split "`n"
 if (($secrets -notcontains "CLAUDE_CODE_OAUTH_TOKEN") -and ($secrets -notcontains "ANTHROPIC_API_KEY")) {
   Write-Host ""
   Write-Host "Claude access. Either:"
@@ -59,7 +62,7 @@ if (($secrets -notcontains "CLAUDE_CODE_OAUTH_TOKEN") -and ($secrets -notcontain
     if (-not $plain) { Write-Host "Nothing pasted, try again." }
   } while (-not $plain)
   if (-not $plain.StartsWith($prefix)) { Write-Host "Warning: it does not start with $prefix." }
-  gh secret set $name --body $plain
+  gh secret set $name -R $repo --body $plain
   Remove-Variable plain
   Write-Host "Secret $name set"
 }
@@ -68,11 +71,11 @@ git add -- results_public.pem app_artifact_public.pem
 git diff --cached --quiet -- results_public.pem app_artifact_public.pem
 if ($LASTEXITCODE -ne 0) {
   git commit -qm "Add encryption public keys" -- results_public.pem app_artifact_public.pem
-  git push -q
+  git push -q $originUrl HEAD
   Write-Host "Encryption public keys committed and pushed"
 }
 Write-Host ""
 Write-Host "Done. Run the demo (2 Android + 2 iOS testers on the demo app, about 20 min):"
-Write-Host "  gh workflow run agent-testers.yml"
+Write-Host "  gh workflow run agent-testers.yml -R $repo"
 Write-Host "Follow it:"
-Write-Host "  gh run watch"
+Write-Host "  gh run watch -R $repo"

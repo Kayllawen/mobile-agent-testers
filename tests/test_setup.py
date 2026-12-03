@@ -10,14 +10,21 @@ ROOT = Path(__file__).resolve().parent.parent
 FAKE_GH = """#!/usr/bin/env bash
 case "$*" in
   "auth status") exit 0 ;;
-  "repo view --json nameWithOwner -q .nameWithOwner") echo "someone/testers" ;;
-  "repo view --json visibility -q .visibility") echo "$FAKE_VISIBILITY" ;;
-  "secret list --json name -q .[].name") : ;;
-  "secret set "*) cat > "$FAKE_SECRETS/$3" ;;
+  "repo view https://github.com/someone/testers.git --json nameWithOwner -q .nameWithOwner") echo "someone/testers" ;;
+  "repo view someone/testers --json visibility -q .visibility") echo "$FAKE_VISIBILITY" ;;
+  "secret list -R someone/testers --json name -q .[].name") : ;;
+  "secret set APP_ARTIFACT_PRIVATE_KEY -R someone/testers"|"secret set CLAUDE_CODE_OAUTH_TOKEN -R someone/testers"|"secret set ANTHROPIC_API_KEY -R someone/testers") cat > "$FAKE_SECRETS/$3" ;;
   *) echo "unexpected gh call: $*" >&2; exit 1 ;;
 esac
 """
-FAKE_GIT = "#!/usr/bin/env bash\necho \"$*\" >> \"$FAKE_SECRETS/git-args\"\nexit 0\n"   # public keys already committed
+FAKE_GIT = """#!/usr/bin/env bash
+case "$*" in
+  "remote get-url origin") echo "https://github.com/someone/testers.git" ;;
+  "diff --cached --quiet -- results_public.pem app_artifact_public.pem")
+    echo "$*" >> "$FAKE_SECRETS/git-args"; exit 1 ;;
+  *) echo "$*" >> "$FAKE_SECRETS/git-args" ;;
+esac
+"""
 # Anthropic answers 401 to a key containing "bad", 200 otherwise; logs its arguments
 FAKE_CURL = """#!/usr/bin/env bash
 echo "$*" >> "$FAKE_SECRETS/curl-args"
@@ -58,6 +65,8 @@ class Setup(unittest.TestCase):
         self.assertFalse((secrets / "curl-args").exists())   # tokens are not checked online
         self.assertIn("about 20 min", proc.stdout)
         self.assertIn("gh run watch", proc.stdout)
+        self.assertIn("gh workflow run agent-testers.yml -R \"someone/testers\"", proc.stdout)
+        self.assertIn("gh run watch -R \"someone/testers\"", proc.stdout)
 
     def test_api_key_refused_then_accepted_never_on_the_command_line(self):
         proc, secrets = self.run_setup("2\nsk-ant-api03-bad\nsk-ant-api03-good\n")
@@ -87,6 +96,8 @@ class Setup(unittest.TestCase):
         self.assertFalse((secrets / "ARTIFACT_PASSPHRASE").exists())
         self.assertFalse((secrets / "RESULTS_PRIVATE_KEY").exists())
         self.assertIn("add -- results_public.pem app_artifact_public.pem",
+                      (secrets / "git-args").read_text())
+        self.assertIn("push -q https://github.com/someone/testers.git HEAD",
                       (secrets / "git-args").read_text())
 
     def test_repeated_setup_keeps_the_app_artifact_key_in_sync(self):

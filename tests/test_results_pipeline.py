@@ -11,11 +11,19 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 FAKE_GH = """#!/usr/bin/env bash
 # Stands in for the GitHub CLI: the run's artifacts are already in $FAKE_ARTIFACTS
-case "$1 $2" in
-  "repo view") echo "someone/app" ;;
-  "api repos/someone/app/actions/runs/123/artifacts") ls "$FAKE_ARTIFACTS" ;;
-  "run download") mkdir -p "$7" && cp -R "$FAKE_ARTIFACTS/$5"/. "$7"/ ;;   # run download <run> -n <artifact> -D <dir>
+echo "$*" >> "$FAKE_CALLS"
+case "$*" in
+  "repo view https://github.com/someone/app.git --json nameWithOwner -q .nameWithOwner") echo "someone/app" ;;
+  "api repos/someone/app/actions/runs/123/artifacts --paginate -q "*) ls "$FAKE_ARTIFACTS" ;;
+  "run download 123 -R someone/app -n results-noah -D "*)
+    mkdir -p "$9" && cp -R "$FAKE_ARTIFACTS/$7"/. "$9"/ ;;
   *) echo "unexpected gh call: $*" >&2; exit 1 ;;
+esac
+"""
+FAKE_GIT = """#!/usr/bin/env bash
+case "$*" in
+  "remote get-url origin") echo "https://github.com/someone/app.git" ;;
+  *) echo "unexpected git call: $*" >&2; exit 1 ;;
 esac
 """
 REPORT = "Settings: the device name is cut to 'Secret C...'\n"
@@ -61,14 +69,19 @@ class ResultsPipeline(unittest.TestCase):
         shutil.copytree(self.runner / "results.enc", self.tmp / "artifacts" / "results-noah")
         bin_dir = self.tmp / "bin"
         bin_dir.mkdir()
-        (bin_dir / "gh").write_text(FAKE_GH)
-        (bin_dir / "gh").chmod(0o755)
+        for name, body in (("gh", FAKE_GH), ("git", FAKE_GIT)):
+            (bin_dir / name).write_text(body)
+            (bin_dir / name).chmod(0o755)
+        calls = self.tmp / "gh-calls"
+        calls.write_text("")
         env = dict(os.environ, PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
-                   FAKE_ARTIFACTS=str(self.tmp / "artifacts"), SUMMARY_GROUPING="0")
+                   FAKE_ARTIFACTS=str(self.tmp / "artifacts"), FAKE_CALLS=str(calls),
+                   SUMMARY_GROUPING="0")
         out = self.tmp / "run"
         res = subprocess.run(["bash", str(ROOT / "scripts/collect.sh"), "123", str(self.key), str(out)],
                              cwd=self.tmp, env=env, capture_output=True, text=True)
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("run download 123 -R someone/app -n results-noah -D ", calls.read_text())
         self.assertEqual((out / "noah/results/noah/report.md").read_text(encoding="utf-8"), REPORT)
         self.assertIn("| minor | Device name cut | 1 (noah) | Settings |",
                       (out / "SUMMARY.md").read_text(encoding="utf-8"))
